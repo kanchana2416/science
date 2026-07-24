@@ -7,6 +7,16 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.4/chart.umd.min.js"></script>
+<script>
+  // สำรอง: ถ้า cdnjs โหลด Chart.js ไม่สำเร็จ (บางเครือข่ายบล็อก) ให้ลองโหลดจาก jsDelivr แทน
+  window.addEventListener("DOMContentLoaded", function(){
+    if(typeof Chart === "undefined"){
+      var s = document.createElement("script");
+      s.src = "https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js";
+      document.head.appendChild(s);
+    }
+  });
+</script>
 <style>
   :root{
     --pink-1:#ec4899; --pink-2:#db2777;
@@ -551,24 +561,41 @@ function renderApiBanner(){
    ============================================================================ */
 async function loadAllData(showToast=false){
   if(!API_URL){ renderApiBanner(); return; }
+  let json;
   try{
-    const json = await apiGet("getAll");
-    DATA.equipment = json.equipment || [];
-    DATA.transactions = json.transactions || [];
+    json = await apiGet("getAll");
+  }catch(err){
+    console.error(err);
+    document.getElementById("apiBanner").innerHTML = `<div class="banner banner-danger">
+      ❌ เชื่อมต่อ Google Sheet ไม่สำเร็จ: ${escapeHtml(err.message)} — ตรวจสอบ Web App URL และการตั้งค่า Deploy (Who has access: Anyone)
+    </div>`;
+    return;
+  }
+
+  // ดึงข้อมูลจาก Google Sheet สำเร็จแล้ว ณ จุดนี้ — เคลียร์แบนเนอร์ error เดิม (ถ้ามี)
+  DATA.equipment = json.equipment || [];
+  DATA.transactions = json.transactions || [];
+  renderApiBanner();
+
+  // การแสดงผล/กราฟ แยก try-catch ต่างหาก เพื่อไม่ให้ error ตรงนี้ (เช่น Chart.js โหลดไม่สำเร็จ)
+  // ถูกเข้าใจผิดว่าเป็นปัญหาการเชื่อมต่อ Google Sheet
+  try{
     renderEquipmentSelect();
     renderReturnTable();
     renderApproveTable();
     renderManageTable(...currentManageFilters());
     renderStatusTable();
     renderDashboard();
-    document.getElementById("lastSync").textContent = "ซิงค์ล่าสุด: " + new Date().toLocaleString("th-TH");
-    if(showToast) toast("ซิงค์ข้อมูลสำเร็จ");
   }catch(err){
-    console.error(err);
-    document.getElementById("apiBanner").innerHTML = `<div class="banner banner-danger">
-      ❌ เชื่อมต่อ Google Sheet ไม่สำเร็จ: ${escapeHtml(err.message)} — ตรวจสอบ Web App URL และการตั้งค่า Deploy (Who has access: Anyone)
+    console.error("Render error:", err);
+    document.getElementById("apiBanner").innerHTML = `<div class="banner banner-warn">
+      ⚠️ ซิงค์ข้อมูลจาก Google Sheet สำเร็จ แต่แสดงผลบางส่วนไม่สมบูรณ์ (${escapeHtml(err.message)})
+      — ลองรีเฟรชหน้าเว็บอีกครั้ง หากยังพบปัญหาอาจเกิดจากเครือข่ายบล็อกการโหลดไลบรารีกราฟ
     </div>`;
   }
+
+  document.getElementById("lastSync").textContent = "ซิงค์ล่าสุด: " + new Date().toLocaleString("th-TH");
+  if(showToast) toast("ซิงค์ข้อมูลสำเร็จ");
 }
 
 /* ============================================================================
@@ -923,7 +950,21 @@ function renderDashboard(){
     </tr>`).join("");
 }
 function drawChart(canvasId, type, data, extraOptions={}){
-  const ctx = document.getElementById(canvasId).getContext("2d");
+  const canvas = document.getElementById(canvasId);
+  if(typeof Chart === "undefined"){
+    // Chart.js โหลดไม่สำเร็จ (เช่น เครือข่าย/ตัวบล็อกโฆษณาบล็อก CDN) — แสดงข้อความแทนกราฟ แทนที่จะทำให้ทั้งหน้าพัง
+    const box = canvas.closest(".chart-box");
+    if(box && !box.querySelector(".chart-fallback")){
+      const msg = document.createElement("div");
+      msg.className = "chart-fallback empty";
+      msg.style.padding = "30px 10px";
+      msg.textContent = "ไม่สามารถโหลดไลบรารีกราฟได้ (เครือข่ายอาจบล็อก cdnjs.cloudflare.com) — ข้อมูลตัวเลขด้านบนยังถูกต้องปกติ";
+      canvas.style.display = "none";
+      box.appendChild(msg);
+    }
+    return;
+  }
+  const ctx = canvas.getContext("2d");
   if(CHARTS[canvasId]) CHARTS[canvasId].destroy();
   CHARTS[canvasId] = new Chart(ctx, {
     type, data,
